@@ -789,6 +789,9 @@ const Dashboard = () => {
     if (month === 10 && year === 2026 && selectedTeam === "all") {
       minusAmount = 30900000;
     }
+    if (month === 11 && year === 2026 && selectedTeam === "all") {
+      minusAmount = 21000000;
+    }
 
     return (totalTienThua || 0) - minusAmount;
   }, [period, selectedTeam, totalTienThua]);
