@@ -191,7 +191,7 @@ function InnerDashboardLayout({ children }: { children: ReactNode }) {
             </div>
             <div className="tb-r">
               <DynamicTimeTopbar />
-              {/* <CurrentUserSelector /> */}
+              {currentUser?.name === "Tung99" && <CurrentUserSelector />}
               <NotificationBell />
               <Button
                 type="primary"
