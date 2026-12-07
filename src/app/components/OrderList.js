@@ -436,6 +436,19 @@ const OrderList = () => {
   const currentUser = useSelector((state) => state.user.currentUser);
   const router = useRouter();
   const roundRobinIndex = useRef(0);
+
+  // ==== Phân quyền hiển thị cho Marketing ====
+  // MKT được xem TOÀN BỘ đơn hàng.
+  // Với đơn KHÔNG thuộc của chính MKT đó -> chỉ hiển thị các cột cơ bản.
+  // Các chỉ số tài chính luôn chỉ tính trên đơn của chính MKT.
+  const isMktRole = currentUser?.position === "mkt";
+  const currentMktNameNormalized = (currentUser?.name || "")
+    .trim()
+    .toLocaleLowerCase("vi-VN");
+  const isOwnMktOrder = (order) =>
+    (order?.mkt || "").trim().toLocaleLowerCase("vi-VN") ===
+    currentMktNameNormalized;
+
   useEffect(() => {
     if (!currentUser.name) {
       router.push("/login");
@@ -1222,11 +1235,10 @@ const OrderList = () => {
         (order) => order.isShippingName === currentUser.name,
       );
     } else if (currentUser.position === "mkt") {
-      roleFilteredOrders = roleFilteredOrders.filter(
-        (order) =>
-          order.mkt.trim().toLowerCase() ===
-          currentUser.name.trim().toLowerCase(),
-      );
+      // Marketing được xem TOÀN BỘ đơn hàng (không lọc theo tên ở tầng dữ liệu).
+      // Phân quyền chi tiết được xử lý ở tầng hiển thị:
+      // - Đơn không thuộc của MKT chỉ hiện các cột cơ bản (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT)
+      // - Các chỉ số tài chính chỉ tính trên đơn của chính MKT
     } else if (
       (currentUser.position === "managerMKT" &&
         normalizedCurrentUserName === "trần ngọc diện") ||
@@ -1542,6 +1554,7 @@ const OrderList = () => {
           : true;
 
         const mktMatch = (() => {
+          const orderMkt = (order.mkt || "").trim().toLowerCase();
           // Nếu có chọn marketing (và selectedMKT là mảng không rỗng) thì dùng nó để so sánh
           if (
             selectedMKT &&
@@ -1549,18 +1562,10 @@ const OrderList = () => {
             selectedMKT.length > 0
           ) {
             return selectedMKT.some(
-              (mkt) =>
-                order.mkt.trim().toLowerCase() === mkt.trim().toLowerCase(),
+              (mkt) => orderMkt === (mkt || "").trim().toLowerCase(),
             );
           }
-          // Nếu không có selectedMKT, và nếu currentUser là marketing, thì chỉ lọc theo tên của user đó
-          if (currentUser.position === "mkt") {
-            return (
-              order.mkt.trim().toLowerCase() ===
-              currentUser.name.trim().toLowerCase()
-            );
-          }
-          // Nếu không có điều kiện nào, trả về true để không lọc theo marketing
+          // Marketing được xem toàn bộ đơn hàng -> không lọc theo tên MKT
           return true;
         })();
 
@@ -1667,6 +1672,18 @@ const OrderList = () => {
     weightFilter,
     products2,
   ]);
+
+  // ==== Đơn thuộc về chính MKT (chỉ dùng để tính chỉ số tài chính) ====
+  // MKT xem được toàn bộ đơn, nhưng chỉ số tài chính chỉ tính trên đơn của chính họ.
+  const ownMktOrders = useMemo(() => {
+    if (!isMktRole) return [];
+    return filteredOrders.filter(
+      (order) =>
+        (order?.mkt || "").trim().toLocaleLowerCase("vi-VN") ===
+        currentMktNameNormalized,
+    );
+  }, [filteredOrders, isMktRole, currentMktNameNormalized]);
+
   // ==== Chuẩn hóa địa chỉ hàng loạt cho các đơn saleReport = DONE chưa có normalizedAddress ====
   const handleNormalizeAddresses = useCallback(async () => {
     // Lấy danh sách đơn saleReport = "DONE" và chưa có normalizedAddress
@@ -2151,23 +2168,25 @@ const OrderList = () => {
       setIsdem(false);
       return;
     }
-    const totals = calculateTotalQuantities(filteredOrders);
+    // MKT: chỉ tính trên đơn của chính họ (để không lộ số lượng/doanh thu đơn người khác)
+    const ordersForCount = isMktRole ? ownMktOrders : filteredOrders;
+    const totals = calculateTotalQuantities(ordersForCount);
     setTotalQuantities(totals);
-    const tickedOrders = filteredOrders.filter((order) => order.istick);
+    const tickedOrders = ordersForCount.filter((order) => order.istick);
     // Tính tổng số lượng sản phẩm cho các đơn đã tích
     const totals2 = calculateTotalQuantities(tickedOrders);
     setTotalQuantitiesINDON(totals2);
 
-    const CTYDONGOrders = filteredOrders.filter((order) => order.isShipping);
+    const CTYDONGOrders = ordersForCount.filter((order) => order.isShipping);
     const totals3 = calculateTotalQuantities(CTYDONGOrders);
     setTotalQuantitiesCTYDONG(totals3);
-    const KHODONGOrders = filteredOrders.filter(
+    const KHODONGOrders = ordersForCount.filter(
       (order) => order.isShipping === false,
     );
     const totals4 = calculateTotalQuantities(KHODONGOrders);
     setTotalQuantitiesKHODONG(totals4);
     setIsdem(true);
-    const revenueSum = filteredOrders.reduce((acc, order) => {
+    const revenueSum = ordersForCount.reduce((acc, order) => {
       // Chuyển revenue về số nếu chưa phải số
       return acc + (Number(order.revenue) || 0);
     }, 0);
@@ -4219,13 +4238,28 @@ const OrderList = () => {
   const selectedTableColumns = columns.filter((col) =>
     selectedColumns.includes(col.key),
   );
+  // ==== MKT: đơn KHÔNG thuộc của chính MKT -> chỉ hiện 5 cột cơ bản ====
+  // (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT)
+  // Các cột còn lại render rỗng để giữ đúng cấu trúc bảng.
+  const isHideForOtherMkt = (record) => {
+    if (!isMktRole) return false;
+    return !isOwnMktOrder(record);
+  };
+  // Bọc render: nếu đơn không thuộc của MKT -> trả về rỗng
+  const guardMktRender = (renderFn) => (value, record, index) => {
+    if (isHideForOtherMkt(record)) return null;
+    return renderFn ? renderFn(value, record, index) : value;
+  };
   const columnsMKT = [
+    // ==== Cột cơ bản (luôn hiển thị, kể cả đơn không thuộc của MKT) ====
     {
       title: "TÊN PAGE",
       dataIndex: "pageName",
       key: "pageName",
       width: 100,
       sorter: (a, b) => (a.pageName || "").localeCompare(b.pageName || ""),
+      // Tên page có dạng "Tên Page || Tên MKT" -> chỉ hiển thị phần trước "||"
+      render: (text) => (text ? text.split("||")[0].trim() : ""),
     },
     {
       title: "TÊN KHÁCH",
@@ -4299,6 +4333,8 @@ const OrderList = () => {
       key: "revenuemkt",
       sorter: (a, b) =>
         (parseFloat(a.revenuemkt) || 0) - (parseFloat(b.revenuemkt) || 0),
+      // Đơn không thuộc của MKT -> không hiển thị chỉ số
+      render: guardMktRender(),
     },
     {
       title: "DOANH THU MKT",
@@ -4307,6 +4343,7 @@ const OrderList = () => {
       width: 20,
       sorter: (a, b) =>
         (parseFloat(a.profitmkt) || 0) - (parseFloat(b.profitmkt) || 0),
+      render: guardMktRender(),
     },
     {
       title: "ĐƠN",
@@ -4314,9 +4351,9 @@ const OrderList = () => {
       dataIndex: "saleReport",
       key: "saleReport",
       sorter: (a, b) => (a.saleReport || "").localeCompare(b.saleReport || ""),
-      render: (text) => (
+      render: guardMktRender((text) => (
         <Tag color={text === "DONE" ? "green" : "red"}>{text}</Tag>
-      ),
+      )),
     },
     {
       title: (
@@ -4335,7 +4372,7 @@ const OrderList = () => {
         if (!b.orderDate5) return -1;
         return dayjs(a.orderDate5).valueOf() - dayjs(b.orderDate5).valueOf();
       },
-      render: (text, record) => {
+      render: guardMktRender((text, record) => {
         const dateValue = text || record.orderDate5;
         if (!dateValue) return "N/A";
         const date = dayjs(dateValue);
@@ -4345,7 +4382,7 @@ const OrderList = () => {
             <span className="date-time">{date.format("HH:mm:ss")}</span>
           </div>
         );
-      },
+      }),
       width: 90,
     },
     {
@@ -4365,7 +4402,7 @@ const OrderList = () => {
         if (!b.orderDate6) return -1;
         return dayjs(a.orderDate6).valueOf() - dayjs(b.orderDate6).valueOf();
       },
-      render: (text, record) => {
+      render: guardMktRender((text, record) => {
         const dateValue = text || record.orderDate6;
         if (!dateValue) return "N/A";
         const date = dayjs(dateValue);
@@ -4375,7 +4412,7 @@ const OrderList = () => {
             <span className="date-time">{date.format("HH:mm:ss")}</span>
           </div>
         );
-      },
+      }),
       width: 90,
     },
     {
@@ -4422,7 +4459,7 @@ const OrderList = () => {
       dataIndex: "note",
       key: "note",
       width: 200,
-      render: (text) => {
+      render: guardMktRender((text) => {
         if (!text) return ""; // Tránh lỗi nếu note rỗng hoặc null
         const parts = text.split(":");
         return (
@@ -4430,7 +4467,7 @@ const OrderList = () => {
             <h3>{parts.length > 1 ? parts.slice(1).join(":").trim() : text}</h3>
           </div>
         );
-      },
+      }),
     },
     //   ]
     // : []),
@@ -4458,14 +4495,14 @@ const OrderList = () => {
       dataIndex: "paymentStatus",
       key: "paymentStatus",
       width: 130,
-      render: (text) => (
+      render: guardMktRender((text) => (
         <Tag
           color={text === "ĐÃ THANH TOÁN" ? "green" : "red"}
           className="customer-history-tag"
         >
           {text}
         </Tag>
-      ),
+      )),
     },
 
     // ...((currentUser.position === "lead" || currentUser.position === "managerMKT" )
@@ -4473,7 +4510,12 @@ const OrderList = () => {
     //     { title: "Sale", dataIndex: "sale", key: "sale",width: 100, },
     //     ]
     //   : []),
-    { title: "MKT", dataIndex: "mkt", key: "mkt" },
+    {
+      title: "MKT",
+      dataIndex: "mkt",
+      key: "mkt",
+      render: guardMktRender(),
+    },
     // ===== Cột Đơn cần xử lý (istick5) - Hiển thị cho salexuly và admin =====
 
     // ===== Cột KHO HẠNH (istick6) - Hiển thị cho admin và managerSALE =====
@@ -5616,7 +5658,7 @@ const OrderList = () => {
       })
       .join("\t");
 
-    const rows = sortedOrders.map((order) => {
+    const rows = (isMktRole ? ownMktOrders : sortedOrders).map((order) => {
       return selectedTableColumns
         .map((col) => {
           const key = col.dataIndex || col.key;
@@ -5760,7 +5802,7 @@ const OrderList = () => {
                         Tổng DS (Chưa DONE)
                       </span>
                       <span className="order-summary-value">
-                        {filteredOrders
+                        {(isMktRole ? ownMktOrders : filteredOrders)
                           .reduce((acc, order) => {
                             const profit = Number(order.profit ?? 0);
                             const scorePoints = Number(
@@ -5804,14 +5846,17 @@ const OrderList = () => {
                         </span>
                         <span className="order-summary-value">
                           {(
-                            filteredOrders.reduce((acc, order) => {
-                              return (
-                                acc +
-                                (Number(
-                                  order.revenuemkt ?? order.revenue ?? 0,
-                                ) || 0)
-                              );
-                            }, 0) * 17000
+                            (isMktRole ? ownMktOrders : filteredOrders).reduce(
+                              (acc, order) => {
+                                return (
+                                  acc +
+                                  (Number(
+                                    order.revenuemkt ?? order.revenue ?? 0,
+                                  ) || 0)
+                                );
+                              },
+                              0,
+                            ) * 17000
                           ).toLocaleString()}
                         </span>
                       </span>
@@ -5827,7 +5872,7 @@ const OrderList = () => {
                       </span>
                       <span className="order-summary-value">
                         {(
-                          filteredOrders.reduce((acc, order) => {
+                          ownMktOrders.reduce((acc, order) => {
                             return (
                               acc +
                               (Number(order.profitmkt ?? order.profit ?? 0) ||
@@ -6470,7 +6515,9 @@ const OrderList = () => {
               </Button>
               <Table
                 columns={selectedTableColumns}
-                dataSource={sortedOrders}
+                dataSource={
+                  isMktRole ? ownMktOrders : sortedOrders
+                }
                 rowKey="id"
                 bordered
                 pagination={{ pageSize: searchText ? 100 : 20 }}

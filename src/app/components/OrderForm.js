@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import axios from "axios";
 import FullScreenLoading from "./FullScreenLoading";
 
@@ -386,8 +386,15 @@ const OrderForm = ({
   //   }
   //   return acc;
   // }, {});
+  // Chỉ hiển thị các page đang bật (status2 = true).
+  // Dùng `!== false` để tương thích với record cũ chưa có field status2.
+  const activePagename = useMemo(
+    () => dataPagename.filter((item) => item.status2 !== false),
+    [dataPagename],
+  );
+
   const usedEmployees = new Set();
-  const pageMapping = dataPagename.reduce((acc, item) => {
+  const pageMapping = activePagename.reduce((acc, item) => {
     const key = item.pageName.trim();
 
     if (!acc[key]) {
@@ -1354,7 +1361,7 @@ const OrderForm = ({
                             .includes(input.toLowerCase())
                         }
                       >
-                        {dataPagename.map((item, index) => {
+                        {activePagename.map((item, index) => {
                           const trimmedPageName = item.pageName.trim();
                           return (
                             <Option

@@ -187,7 +187,7 @@ function InnerDashboardLayout({ children }: { children: ReactNode }) {
                   ⭐ {roleLabel}
                 </div>
               </div>
-              <MyRankBadge />
+              
             </div>
             <div className="tb-r">
               <DynamicTimeTopbar />

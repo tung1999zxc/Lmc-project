@@ -957,6 +957,21 @@ const EmployeePageTable = () => {
     }
   };
 
+  const handleToggleStatus2 = async (record, checked) => {
+    try {
+      await axios.put(`/api/pageName/${record.key}`, { status2: checked });
+      message.success(
+        checked ? "Đã bật trạng thái 2" : "Đã tắt trạng thái 2",
+      );
+      fetchNamePage();
+    } catch (error) {
+      console.error(error.response?.data?.error || error.message);
+      message.error(
+        error.response?.data?.error || "Lỗi khi cập nhật trạng thái 2",
+      );
+    }
+  };
+
   const handleSaveSaleReports = async () => {
     const updates = Object.entries(tempSaleReports);
     if (updates.length === 0) {
@@ -1247,6 +1262,7 @@ const EmployeePageTable = () => {
           },
         ]
       : []),
+      
     {
       title: (
         <span className="pages-table-th">
@@ -1418,6 +1434,29 @@ const EmployeePageTable = () => {
     //     );
     //   },
     // },
+    ...(currentUser.position === "leaderSALE" || currentUser.name === "Tung99"
+      ? [
+{
+  title: (
+    <span className="pages-table-th">
+      <CheckCircleOutlined className="pages-table-th-icon" />
+      <span>Tắt (lên đơn)</span>
+    </span>
+  ),
+  key: "status2",
+  width: 110,
+  align: "center",
+  render: (_, record) => (
+    <Switch
+      checked={record.status2 !== false}
+      onChange={(checked) => handleToggleStatus2(record, checked)}
+      checkedChildren="ON"
+      unCheckedChildren="OFF"
+      size="small"
+    />
+  ),
+}, ]
+: []),
     {
       title: (
         <span className="pages-table-th">

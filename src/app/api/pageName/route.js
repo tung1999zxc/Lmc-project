@@ -39,6 +39,7 @@ export async function POST(req) {
       employee,
       employee_code,
       status: true,
+      status2: true,
       createdAt: new Date()
     };
 
