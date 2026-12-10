@@ -449,6 +449,12 @@ const OrderList = () => {
     (order?.mkt || "").trim().toLocaleLowerCase("vi-VN") ===
     currentMktNameNormalized;
 
+  // ==== Phân quyền hiển thị cho Lead ====
+  // Lead được xem TOÀN BỘ đơn hàng.
+  // Với đơn KHÔNG thuộc team_id của lead -> chỉ hiển thị các cột cơ bản.
+  // Các chỉ số tài chính chỉ tính trên đơn thuộc team_id của lead.
+  const isLeadRole = currentUser?.position === "lead";
+
   useEffect(() => {
     if (!currentUser.name) {
       router.push("/login");
@@ -905,9 +911,35 @@ const OrderList = () => {
   };
 
   // Danh sách thành viên team (dùng cho vai trò lead)
-  const leadTeamMembers = employees
-    .filter((employee) => employee.team_id === currentUser.team_id)
-    .map((employee) => employee.name.trim().toLowerCase());
+  const leadTeamMembers = useMemo(
+    () =>
+      employees
+        .filter(
+          (employee) =>
+            employee.team_id && employee.team_id === currentUser.team_id,
+        )
+        .map((employee) => (employee.name || "").trim().toLowerCase())
+        .filter(Boolean),
+    [employees, currentUser.team_id],
+  );
+  // Đơn thuộc team của lead? (so khớp order.mkt với thành viên cùng team_id)
+  const isOwnTeamOrder = (order) =>
+    leadTeamMembers.includes((order?.mkt || "").trim().toLowerCase());
+
+  // ==== Phân quyền hiển thị chi tiết ====
+  // MKT: đơn không thuộc của chính MKT / Lead: đơn không thuộc team_id
+  // -> chỉ hiện 5 cột cơ bản (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT).
+  // Các cột còn lại render rỗng để giữ đúng cấu trúc bảng.
+  const isHideExtraColumns = (record) => {
+    if (isMktRole) return !isOwnMktOrder(record);
+    if (isLeadRole) return !isOwnTeamOrder(record);
+    return false;
+  };
+  // Bọc render: nếu đơn ngoài phạm vi -> trả về rỗng
+  const guardExtraColumns = (renderFn) => (value, record, index) => {
+    if (isHideExtraColumns(record)) return null;
+    return renderFn ? renderFn(value, record, index) : value;
+  };
 
   const { RangePicker } = DatePicker;
   const { Search } = Input;
@@ -1285,18 +1317,11 @@ const OrderList = () => {
         (order) => order.saleReport === "DONE",
       );
     } else if (currentUser.position === "lead") {
-      if (currentUser.name === "Phan Phong") {
-        roleFilteredOrders = roleFilteredOrders.filter(
-          (order) =>
-            leadTeamMembers.includes(order.mkt.trim().toLowerCase()) ||
-            order.mkt.trim().toLowerCase() === "bùi văn phi".toLowerCase() ||
-            order.mkt.trim().toLowerCase() === "đỗ ngọc ánh".toLowerCase(),
-        );
-      } else {
-        roleFilteredOrders = roleFilteredOrders.filter((order) =>
-          leadTeamMembers.includes(order.mkt.trim().toLowerCase()),
-        );
-      }
+      // Lead được xem TOÀN BỘ đơn hàng (không lọc theo team ở tầng dữ liệu).
+      // Phân quyền chi tiết được xử lý ở tầng hiển thị:
+      // - Đơn không thuộc team_id của lead chỉ hiện 5 cột cơ bản
+      //   (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT)
+      // - Các chỉ số tài chính chỉ tính trên đơn thuộc team_id của lead
     }
 
     // else if (currentUser.position === "lead") {
@@ -1683,6 +1708,24 @@ const OrderList = () => {
         currentMktNameNormalized,
     );
   }, [filteredOrders, isMktRole, currentMktNameNormalized]);
+
+  // ==== Đơn thuộc team_id của Lead (chỉ dùng để tính chỉ số tài chính) ====
+  // Lead xem được toàn bộ đơn, nhưng chỉ số tài chính chỉ tính trên đơn của team mình.
+  const ownTeamOrders = useMemo(() => {
+    if (!isLeadRole) return [];
+    return filteredOrders.filter(
+      (order) =>
+        leadTeamMembers.includes((order?.mkt || "").trim().toLowerCase()),
+    );
+  }, [filteredOrders, isLeadRole, leadTeamMembers]);
+
+  // Tập đơn dùng để tính chỉ số tài chính:
+  // MKT -> đơn của chính họ | Lead -> đơn của team | vai trò khác -> toàn bộ đơn đã lọc
+  const financialOrders = isMktRole
+    ? ownMktOrders
+    : isLeadRole
+      ? ownTeamOrders
+      : filteredOrders;
 
   // ==== Chuẩn hóa địa chỉ hàng loạt cho các đơn saleReport = DONE chưa có normalizedAddress ====
   const handleNormalizeAddresses = useCallback(async () => {
@@ -2168,8 +2211,9 @@ const OrderList = () => {
       setIsdem(false);
       return;
     }
-    // MKT: chỉ tính trên đơn của chính họ (để không lộ số lượng/doanh thu đơn người khác)
-    const ordersForCount = isMktRole ? ownMktOrders : filteredOrders;
+    // MKT: chỉ tính trên đơn của chính họ | Lead: chỉ đơn của team
+    // (để không lộ số lượng/doanh thu đơn người khác)
+    const ordersForCount = financialOrders;
     const totals = calculateTotalQuantities(ordersForCount);
     setTotalQuantities(totals);
     const tickedOrders = ordersForCount.filter((order) => order.istick);
@@ -4238,18 +4282,24 @@ const OrderList = () => {
   const selectedTableColumns = columns.filter((col) =>
     selectedColumns.includes(col.key),
   );
-  // ==== MKT: đơn KHÔNG thuộc của chính MKT -> chỉ hiện 5 cột cơ bản ====
-  // (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT)
-  // Các cột còn lại render rỗng để giữ đúng cấu trúc bảng.
-  const isHideForOtherMkt = (record) => {
-    if (!isMktRole) return false;
-    return !isOwnMktOrder(record);
+  // ==== MKT / Lead: đơn ngoài phạm vi -> chỉ hiện 5 cột cơ bản ====
+  // (TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT) - xem isHideExtraColumns
+  // Alias cho columnsMKT (logic nằm ở guardExtraColumns / isHideExtraColumns)
+  const guardMktRender = guardExtraColumns;
+
+  // ==== Bảng chính dành cho MKT / Lead ====
+  // Chỉ giữ 5 cột cơ bản hiển thị với mọi đơn:
+  // TÊN PAGE, TÊN KHÁCH, STT, SẢN PHẨM, NGÀY ĐẶT
+  const BASIC_COLUMN_KEYS = ["pageName", "customerName", "stt", "products", "orderDate"];
+  const restrictColumnsForRole = (cols) => {
+    if (!isMktRole && !isLeadRole) return cols;
+    return cols.map((col) =>
+      BASIC_COLUMN_KEYS.includes(col.key)
+        ? col
+        : { ...col, render: guardExtraColumns(col.render) },
+    );
   };
-  // Bọc render: nếu đơn không thuộc của MKT -> trả về rỗng
-  const guardMktRender = (renderFn) => (value, record, index) => {
-    if (isHideForOtherMkt(record)) return null;
-    return renderFn ? renderFn(value, record, index) : value;
-  };
+  const mainTableColumns = restrictColumnsForRole(columns);
   const columnsMKT = [
     // ==== Cột cơ bản (luôn hiển thị, kể cả đơn không thuộc của MKT) ====
     {
@@ -5658,7 +5708,10 @@ const OrderList = () => {
       })
       .join("\t");
 
-    const rows = (isMktRole ? ownMktOrders : sortedOrders).map((order) => {
+    const rows = ((isMktRole || isLeadRole)
+      ? financialOrders
+      : sortedOrders
+    ).map((order) => {
       return selectedTableColumns
         .map((col) => {
           const key = col.dataIndex || col.key;
@@ -5802,7 +5855,7 @@ const OrderList = () => {
                         Tổng DS (Chưa DONE)
                       </span>
                       <span className="order-summary-value">
-                        {(isMktRole ? ownMktOrders : filteredOrders)
+                        {financialOrders
                           .reduce((acc, order) => {
                             const profit = Number(order.profit ?? 0);
                             const scorePoints = Number(
@@ -5846,7 +5899,7 @@ const OrderList = () => {
                         </span>
                         <span className="order-summary-value">
                           {(
-                            (isMktRole ? ownMktOrders : filteredOrders).reduce(
+                            financialOrders.reduce(
                               (acc, order) => {
                                 return (
                                   acc +
@@ -5872,7 +5925,7 @@ const OrderList = () => {
                       </span>
                       <span className="order-summary-value">
                         {(
-                          ownMktOrders.reduce((acc, order) => {
+                          financialOrders.reduce((acc, order) => {
                             return (
                               acc +
                               (Number(order.profitmkt ?? order.profit ?? 0) ||
@@ -6516,7 +6569,7 @@ const OrderList = () => {
               <Table
                 columns={selectedTableColumns}
                 dataSource={
-                  isMktRole ? ownMktOrders : sortedOrders
+                  isMktRole || isLeadRole ? financialOrders : sortedOrders
                 }
                 rowKey="id"
                 bordered
@@ -6745,9 +6798,7 @@ const OrderList = () => {
                   ? columnsMKT
                   : currentUser.position === "kho2"
                     ? columnsKHO2
-                    : currentUser.name === "Phi Navy"
-                      ? columns
-                      : columns
+                    : mainTableColumns
             }
             dataSource={sortedOrders}
             rowKey="id"
