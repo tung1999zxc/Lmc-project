@@ -2,8 +2,10 @@
 import { connectToDatabase } from '../../../../app/lib/mongodb.js';
 import moment from "moment";
 
-// Mốc mặc định: lấy tất cả bản ghi từ 01/09/2026 trở đi khi không truyền thời gian
+// Mốc mặc định: lấy bản ghi từ 01/10/2026 trở đi khi không truyền thời gian
 const DEFAULT_START_DATE = "2026-10-01";
+// Loại luôn bản ghi được tạo trước mốc này (dù trường date có >= 2026-10-01)
+const MIN_CREATED_AT = new Date(`${DEFAULT_START_DATE}T00:00:00.000Z`);
 
 export async function GET(req) {
   try {
@@ -13,7 +15,8 @@ export async function GET(req) {
 
     const { db } = await connectToDatabase();
 
-    // Không truyền thời gian → mặc định từ 01/09/2026; có truyền → vẫn không lấy trước mốc này
+    // Không truyền thời gian → mặc định từ 01/10/2026; có truyền → vẫn không lấy trước mốc này
+    // Đồng thời chỉ lấy bản ghi có createdAt >= 01/10/2026
     const from = start
       ? moment(start).format("YYYY-MM-DD")
       : DEFAULT_START_DATE;
@@ -22,6 +25,11 @@ export async function GET(req) {
         $gte: from > DEFAULT_START_DATE ? from : DEFAULT_START_DATE,
         ...(end ? { $lte: moment(end).format("YYYY-MM-DD") } : {}),
       },
+      $or: [
+        { createdAt: { $gte: MIN_CREATED_AT } },
+        { createdAt: { $exists: false } },
+        { createdAt: null },
+      ],
     };
 
     const records = await db.collection("recordsMKT2").find(query).toArray();
