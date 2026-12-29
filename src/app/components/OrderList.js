@@ -5736,18 +5736,18 @@ const OrderList = () => {
       .catch(() => messageApi.error("❌ Lỗi sao chép."));
   };
 
-  //   const handleSplitOrders = async () => {
-  //   try {
-  //     const res = await axios.post("/api/orders/batchSplitLinhChiJune");
-  //     const data = res.data;
+    const handleSplitOrders = async () => {
+    try {
+      const res = await axios.post("/api/orders/batchSplitLinhChiJune");
+      const data = res.data;
 
-  //     messageApi.success(data.message || "Đã chia đơn thành công");
-  //     fetchOrders(); // Cập nhật lại danh sách đơn
-  //   } catch (err) {
-  //     console.error(err);
-  //     messageApi.error("Lỗi khi chia đơn");1234
-  //   }
-  // };
+      messageApi.success(data.message || "Đã chia đơn thành công");
+      fetchOrders(); // Cập nhật lại danh sách đơn
+    } catch (err) {
+      console.error(err);
+      messageApi.error("Lỗi khi chia đơn");1234
+    }
+  };
   const handleResetAllSTT = async () => {
     if (
       !window.confirm(
@@ -5796,7 +5796,7 @@ const OrderList = () => {
   type="primary"
   danger
   onClick={async () => {
-    const res = await fetch('/api/orders/batchUpdateSalexuly', { method: 'POST' });
+    const res = await fetch('/api/orders/batchUpdateSalexuly2', { method: 'POST' });
     const data = await res.json();
     messageApi.success(data.message || "Cập nhật xong!");
     fetchOrders(); // Gọi lại để load đơn mới
@@ -5970,6 +5970,14 @@ const OrderList = () => {
                 >
                   🔄 Tải lại tất cả đơn hàng
                 </Button>
+                {/* <Button
+  type="primary"
+  danger
+  onClick={handleSplitOrders}
+  style={{ marginLeft: 10 }}
+>
+  Chia đều đơn Lê Linh Chi tháng 6
+</Button> */}
                 {(currentUser.position === "managerSALE" ||
                   currentUser.position === "admin" ||
                   currentUser.position === "leadSALE" ||
@@ -6836,6 +6844,7 @@ const OrderList = () => {
           setFormVisible(true);
         }}
         onDelete={handleDeleteOrder}
+        onShowScore={setScoreOrderExternal}
         currentUser={currentUser}
       />
       {/* Modal báo cáo đơn muộn chưa done */}

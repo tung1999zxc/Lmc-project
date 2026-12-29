@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import { Table, Button, Modal, Tag, Checkbox, Space, Popconfirm } from "antd";
-import { EditOutlined, DeleteOutlined, CloseOutlined } from "@ant-design/icons";
+import { EditOutlined, DeleteOutlined, CloseOutlined, EyeOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 
 const CustomerHistoryHeader = ({ orders = [], onClose }) => {
@@ -91,6 +91,7 @@ const CustomerHistoryModal = ({
   onClose,
   onEdit,
   onDelete,
+  onShowScore,
   currentUser,
 }) => {
   const [selectedColumns, setSelectedColumns] = useState([
@@ -193,6 +194,29 @@ const CustomerHistoryModal = ({
       width: 50,
     },
     {
+      title: "THẢ ĐƠN",
+      key: "scorePoints",
+      dataIndex: "scorePoints",
+      width: 120,
+      render: (scorePoints, record) => {
+        if (scorePoints) {
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ color: "#52c41a", fontWeight: 600 }}>
+                Thả - {scorePoints}%
+              </span>
+              <EyeOutlined
+                style={{ color: "#1890ff", cursor: "pointer", fontSize: 16 }}
+                onClick={() => onShowScore && onShowScore(record)}
+                title="Xem chi tiết điểm"
+              />
+            </div>
+          );
+        }
+        return <span style={{ color: "#ff4d4f" }}>-</span>;
+      },
+    },
+    {
       title: "Sản phẩm",
       key: "products",
       render: (_, record) =>
@@ -221,6 +245,7 @@ const CustomerHistoryModal = ({
       dataIndex: "phone",
       key: "phone",
     },
+   
     ...(currentUser.position_team !== "mkt"
       ? [
           {
@@ -424,6 +449,7 @@ const CustomerHistoryModal = ({
           },
         ]
       : []),
+   
   ];
 
   // All columns are always visible — no column selection filter needed
