@@ -6845,6 +6845,21 @@ const OrderList = () => {
         }}
         onDelete={handleDeleteOrder}
         onShowScore={setScoreOrderExternal}
+        onRequestDelete={(record) => {
+          // Đóng modal lịch sử trước khi mở modal xin xóa để tránh chồng modal
+          setModalVisible(false);
+          setXoaDonOrderId(record.id);
+          setXoaDonOrderData(record);
+          setXoaDonLyDo(record.xoaDonLyDo || "");
+          setXoaDonReport(record.saleReport2 || null);
+          setXoaDonExistingImages(
+            Array.isArray(record.xoaDonImages) ? record.xoaDonImages : [],
+          );
+          setXoaDonImages([]);
+          setXoaDonImageUrls([]);
+          setXoaDonOpenedAt(new Date().toISOString());
+          setXoaDonModalVisible(true);
+        }}
         currentUser={currentUser}
       />
       {/* Modal báo cáo đơn muộn chưa done */}

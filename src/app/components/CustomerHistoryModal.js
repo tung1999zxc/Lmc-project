@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Table, Button, Modal, Tag, Checkbox, Space, Popconfirm } from "antd";
+import { Table, Button, Modal, Tag, Checkbox, Space, Popconfirm, message } from "antd";
 import { EditOutlined, DeleteOutlined, CloseOutlined, EyeOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 
@@ -92,6 +92,7 @@ const CustomerHistoryModal = ({
   onEdit,
   onDelete,
   onShowScore,
+  onRequestDelete,
   currentUser,
 }) => {
   const [selectedColumns, setSelectedColumns] = useState([
@@ -214,6 +215,57 @@ const CustomerHistoryModal = ({
           );
         }
         return <span style={{ color: "#ff4d4f" }}>-</span>;
+      },
+    },
+    {
+      title: "XIN XÓA DS",
+      key: "xoaDon",
+      width: 80,
+      render: (_, record) => {
+        const isDaXinXoa = record.daXinXoaDon === true;
+        return (
+          <Button
+            type="default"
+            danger={isDaXinXoa}
+            size="small"
+            onClick={() => {
+              if (!onRequestDelete) return;
+              if (
+                currentUser.position === "salexuly" &&
+                record.salexuly !== currentUser.name
+              ) {
+                message.warning("Bạn chỉ có thể xin xóa đơn của mình");
+                return;
+              }
+              onRequestDelete(record);
+            }}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            <span
+              style={{
+                color: record.managerDaXacNhan
+                  ? "#52c41a"
+                  : record.leaderDaXacNhan
+                    ? "#faad14"
+                    : record.leaderTuChoi
+                      ? "#ff4d4f"
+                      : isDaXinXoa
+                        ? "#999"
+                        : "inherit",
+              }}
+            >
+              {record.managerDaXacNhan
+                ? "MANAGER ĐÃ XÁC NHẬN"
+                : record.leaderDaXacNhan
+                  ? "LEAD ĐÃ XÁC NHẬN"
+                  : record.leaderTuChoi
+                    ? "TỪ CHỐI"
+                    : isDaXinXoa
+                      ? "Đã xin"
+                      : "Xin xóa"}
+            </span>
+          </Button>
+        );
       },
     },
     {
