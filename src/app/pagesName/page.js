@@ -1218,7 +1218,19 @@ const EmployeePageTable = () => {
               ? " Page chưa có Page Token — máy vận hành sẽ tự lấy token khi tới lượt."
               : ""),
         );
-        fetchNamePage();
+        // Chỉ cập nhật trạng thái token của ĐÚNG dòng vừa bấm — KHÔNG tải lại
+        // danh sách/không kiểm tra lại token của các dòng đang hiển thị khác.
+        setMktTokenStatusByKey((prev) => ({
+          ...prev,
+          [String(record.key)]: {
+            status: "ready",
+            hasToken: !!data.hasToken,
+            hasTokenAny: !!data.hasTokenAny,
+            tokenExpired: !!data.tokenExpired,
+            pageId: String(data.pageId || record.pageId || "").replace(/\D/g, ""),
+            expiresAt: prev[String(record.key)]?.expiresAt || null,
+          },
+        }));
       }
     } catch (err) {
       const d = err?.response?.data || {};
@@ -1257,7 +1269,8 @@ const EmployeePageTable = () => {
         setMktPageIdModalOpen(false);
         setMktPendingRecord(null);
         setMktPageIdInput("");
-        // Đã có Page ID -> nhãn dòng chuyển ngay sang "Tiếp thị lại", rồi tải lại danh sách
+        // Đã có Page ID -> nhãn dòng chuyển ngay sang "Tiếp thị lại".
+        // KHÔNG tải lại danh sách/không kiểm tra lại token của các dòng khác.
         setMktTokenStatusByKey((prev) => ({
           ...prev,
           [String(record.key)]: {
@@ -1269,7 +1282,6 @@ const EmployeePageTable = () => {
             expiresAt: prev[String(record.key)]?.expiresAt || null,
           },
         }));
-        fetchNamePage();
       }
     } catch (err) {
       const d = err?.response?.data || {};
@@ -1402,7 +1414,7 @@ const EmployeePageTable = () => {
                   ? { color: "#7c3aed", borderColor: "#ddd6fe", background: "#f5f3ff" }
                   : isChecking
                     ? { color: "#6b7280", borderColor: "#e5e7eb", background: "#f9fafb", opacity: 0.75 }
-                    : { color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }),
+                    : { color: "#be185d", borderColor: "#fbcfe8", background: "#fdf2f8" }),
             }}
             disabled={isBusyThis || mktBusyKey !== null || isChecking}
             onClick={(e) => {
