@@ -41,6 +41,54 @@ export async function POST(req) {
     const employeeName = String(body.employeeName || "").trim().slice(0, 80);
     const recordKey = Number(body.recordKey);
     const pageIdIn = String(body.pageId || "").replace(/\D/g, "").slice(0, 32);
+
+    // Đối chiếu token HÀNG LOẠT cho các dòng đang hiển thị trên trang Quản lý Tên Page:
+    // client gửi tối đa 50 Page một lần, server LMC bổ sung Page ID đã lưu trong
+    // collection pageName (best-effort) rồi chuyển xuống kho token dùng chung.
+    if (mode === "check-batch") {
+      const pagesIn = Array.isArray(body.pages) ? body.pages.slice(0, 50) : [];
+      const cleaned = pagesIn
+        .map((p, i) => ({
+          key: p?.key !== undefined ? p.key : p?.recordKey !== undefined ? p.recordKey : i,
+          recordKey: Number(p?.recordKey ?? p?.key),
+          pageName: String(p?.pageName || p?.name || "").trim().replace(/\s+/g, " ").slice(0, 200),
+          pageId: String(p?.pageId || "").replace(/\D/g, "").slice(0, 32),
+        }))
+        .filter((p) => p.pageName);
+      // Bổ sung Page ID đã lưu ở LMC cho các dòng client chưa gửi kèm.
+      const keys = cleaned.filter((p) => !p.pageId && Number.isFinite(p.recordKey)).map((p) => p.recordKey);
+      if (keys.length) {
+        try {
+          const { db } = await connectToDatabase();
+          const docs = await db.collection("pageName").find({ key: { $in: keys } }).toArray();
+          const byKey = new Map(docs.map((d) => [Number(d.key), String(d.pageId || "").replace(/\D/g, "")]));
+          for (const p of cleaned) {
+            if (!p.pageId && Number.isFinite(p.recordKey)) p.pageId = byKey.get(p.recordKey) || "";
+          }
+        } catch (e) {
+          console.error("POST /api/mktqueue check-batch: tra Page ID đã lưu lỗi (bỏ qua):", e?.message || e);
+        }
+      }
+      const ts = await queueApi("token-status-batch", {
+        pages: cleaned.map((p) => ({ key: p.key, pageName: p.pageName, pageId: p.pageId })),
+      });
+      if (ts.status >= 400) {
+        const e = queueErr(ts.status, ts.data, "Không kết nối được hàng đợi tiếp thị.");
+        return Response.json(e.body, { status: e.http });
+      }
+      const results = (Array.isArray(ts.data?.results) ? ts.data.results : []).map((r) => ({
+        key: r?.key,
+        pageName: r?.pageName || "",
+        hasToken: !!r?.hasToken,
+        hasTokenAny: !!r?.hasTokenAny || !!r?.tokenExists,
+        tokenExists: !!r?.tokenExists || !!r?.hasTokenAny,
+        tokenExpired: !!r?.tokenExpired,
+        pageId: String(r?.pageId || "").replace(/\D/g, ""),
+        expiresAt: r?.expiresAt || null,
+      }));
+      return Response.json({ ok: true, results, count: results.length });
+    }
+
     if (!pageName) return Response.json({ error: "Thiếu tên Page." }, { status: 400 });
 
     // Page ID đã lưu ở bản ghi LMC (nếu có) được ưu tiên khi client không gửi kèm.

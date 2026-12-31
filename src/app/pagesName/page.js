@@ -151,6 +151,13 @@ const EmployeePageTable = () => {
   const [mktPendingRecord, setMktPendingRecord] = useState(null);
   const [mktPageIdInput, setMktPageIdInput] = useState("");
   const [mktPageIdSaving, setMktPageIdSaving] = useState(false);
+  // 🔑 Trạng thái Page Token của từng dòng đang hiển thị (đối chiếu kho dùng chung khi vào trang):
+  // { [record.key]: { status: "checking"|"ready"|"error", hasToken, hasTokenAny, tokenExpired, pageId, expiresAt } }
+  const [mktTokenStatusByKey, setMktTokenStatusByKey] = useState({});
+  const [mktTableView, setMktTableView] = useState({ current: 1, pageSize: 10 });
+  const [mktTokenRefreshTick, setMktTokenRefreshTick] = useState(0);
+  const mktTokenCheckSeqRef = useRef(0);
+  const mktTokenLastSigRef = useRef("");
 
   const applyDatePreset = (preset) => {
     // Toggle off nếu click lại đúng preset đang chọn
@@ -365,6 +372,8 @@ const EmployeePageTable = () => {
     try {
       const response = await axios.get("/api/pageName");
       setData(response.data.data); // Danh sách đơn hàng
+      // Tải lại danh sách xong thì đối chiếu token lại cho các dòng đang hiển thị
+      setMktTokenRefreshTick((t) => t + 1);
     } catch (error) {
       console.error("Lỗi khi lấy đơn hàng:", error);
     }
@@ -884,6 +893,89 @@ const EmployeePageTable = () => {
     nowTick,
   ]);
 
+  // 🔑 Đối chiếu Page Token cho CHỈ CÁC DÒNG ĐANG HIỂN THỊ (theo trang/phân trang hiện tại).
+  // Nhãn nút: có token còn hạn HOẶC đã có Page ID -> "Tiếp thị lại";
+  // thiếu cả hai -> "Cần nhập ID"; đang kiểm tra -> "Đang kiểm tra token…"; lỗi -> "Lỗi kiểm tra ↻".
+  const mktSortedData = useMemo(
+    () => [...filteredData].sort((a, b) => a.employee?.localeCompare(b.employee) || 0),
+    [filteredData],
+  );
+  const mktMaxPage = Math.max(1, Math.ceil(mktSortedData.length / mktTableView.pageSize));
+  const mktSafePage = Math.min(mktTableView.current || 1, mktMaxPage);
+  const mktVisibleRecords = useMemo(() => {
+    const start = (mktSafePage - 1) * mktTableView.pageSize;
+    return mktSortedData.slice(start, start + mktTableView.pageSize);
+  }, [mktSortedData, mktSafePage, mktTableView.pageSize]);
+
+  const mktCheckTokens = async (records) => {
+    const list = (records || []).filter((r) => r && r.pageName && r.key !== undefined && r.key !== null);
+    if (!list.length) return;
+    const seq = ++mktTokenCheckSeqRef.current;
+    setMktTokenStatusByKey((prev) => {
+      const next = { ...prev };
+      for (const r of list) {
+        next[String(r.key)] = { status: "checking", hasToken: false, hasTokenAny: false, tokenExpired: false, pageId: String(r.pageId || "").replace(/\D/g, ""), expiresAt: null };
+      }
+      return next;
+    });
+    try {
+      const res = await axios.post("/api/mktqueue", {
+        mode: "check-batch",
+        pages: list.map((r) => ({ key: r.key, recordKey: r.key, pageName: r.pageName, pageId: r.pageId || "" })),
+      });
+      if (seq !== mktTokenCheckSeqRef.current) return; // đã có lượt kiểm tra mới hơn
+      const byKey = new Map();
+      for (const item of res.data?.results || []) byKey.set(String(item.key), item);
+      setMktTokenStatusByKey((prev) => {
+        const next = { ...prev };
+        for (const r of list) {
+          const item = byKey.get(String(r.key));
+          next[String(r.key)] = item
+            ? { status: "ready", hasToken: !!item.hasToken, hasTokenAny: !!item.hasTokenAny || !!item.tokenExists, tokenExpired: !!item.tokenExpired, pageId: String(item.pageId || r.pageId || "").replace(/\D/g, ""), expiresAt: item.expiresAt || null }
+            : { status: "error", hasToken: false, hasTokenAny: false, tokenExpired: false, pageId: String(r.pageId || "").replace(/\D/g, ""), expiresAt: null };
+        }
+        return next;
+      });
+    } catch (e) {
+      if (seq !== mktTokenCheckSeqRef.current) return;
+      console.warn("mktCheckTokens failed:", e?.response?.data?.error || e?.message);
+      setMktTokenStatusByKey((prev) => {
+        const next = { ...prev };
+        for (const r of list) {
+          next[String(r.key)] = { status: "error", hasToken: false, hasTokenAny: false, tokenExpired: false, pageId: String(r.pageId || "").replace(/\D/g, ""), expiresAt: null };
+        }
+        return next;
+      });
+    }
+  };
+
+  const mktVisibleSig = useMemo(
+    () => mktVisibleRecords.map((r) => `${r.key}|${r.pageName}|${String(r.pageId || "").replace(/\D/g, "")}`).join("\n"),
+    [mktVisibleRecords],
+  );
+  useEffect(() => {
+    const sig = `${mktTokenRefreshTick}\n${mktVisibleSig}`;
+    if (!mktVisibleSig) {
+      mktTokenLastSigRef.current = sig;
+      return;
+    }
+    if (mktTokenLastSigRef.current === sig) return;
+    mktTokenLastSigRef.current = sig;
+    mktCheckTokens(mktVisibleRecords);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mktVisibleSig, mktTokenRefreshTick]);
+
+  const mktRetryTokenCheck = (record) => {
+    if (!record) return;
+    mktCheckTokens([record]);
+  };
+
+  const mktOpenPageIdModal = (record) => {
+    setMktPendingRecord(record);
+    setMktPageIdInput(String(record?.pageId || ""));
+    setMktPageIdModalOpen(true);
+  };
+
   const handleAdd = async () => {
     if (!pageName || !selectedEmployee) {
       message.error("Vui lòng nhập đầy đủ thông tin");
@@ -1165,6 +1257,18 @@ const EmployeePageTable = () => {
         setMktPageIdModalOpen(false);
         setMktPendingRecord(null);
         setMktPageIdInput("");
+        // Đã có Page ID -> nhãn dòng chuyển ngay sang "Tiếp thị lại", rồi tải lại danh sách
+        setMktTokenStatusByKey((prev) => ({
+          ...prev,
+          [String(record.key)]: {
+            status: "ready",
+            hasToken: !!data.hasToken,
+            hasTokenAny: !!data.hasTokenAny,
+            tokenExpired: !!data.tokenExpired,
+            pageId,
+            expiresAt: prev[String(record.key)]?.expiresAt || null,
+          },
+        }));
         fetchNamePage();
       }
     } catch (err) {
@@ -1261,7 +1365,9 @@ const EmployeePageTable = () => {
       width: 70,
       align: "center",
       render: (_v, _record, index) => (
-        <span className="pages-stt-cell">{index + 1}</span>
+        <span className="pages-stt-cell">
+          {(mktSafePage - 1) * mktTableView.pageSize + index + 1}
+        </span>
       ),
     },
     {
@@ -1274,34 +1380,69 @@ const EmployeePageTable = () => {
       dataIndex: "pageName",
       key: "pageName",
       width: 450,
-      render: (text, record) => (
+      render: (text, record) => {
+        const tokenInfo = mktTokenStatusByKey[String(record?.key)];
+        const knownPageId = String(tokenInfo?.pageId || record?.pageId || "").replace(/\D/g, "");
+        const isChecking = !tokenInfo || tokenInfo.status === "checking";
+        const isError = tokenInfo?.status === "error";
+        const canMarket = !!tokenInfo && tokenInfo.status === "ready" && (!!tokenInfo.hasToken || !!knownPageId);
+        const isBusyThis = mktBusyKey === record?.key;
+        return (
         <div className="pages-name-cell">
           <span className="pages-name-text" style={{ flex: 1 }}>
             {text}
           </span>
           <button
             className="pages-copy-btn"
-            style={{ flexShrink: 0, color: "#7c3aed", borderColor: "#ddd6fe", background: "#f5f3ff" }}
-            disabled={mktBusyKey !== null}
+            style={{
+              flexShrink: 0,
+              ...(isError
+                ? { color: "#b91c1c", borderColor: "#fecaca", background: "#fef2f2" }
+                : canMarket
+                  ? { color: "#7c3aed", borderColor: "#ddd6fe", background: "#f5f3ff" }
+                  : isChecking
+                    ? { color: "#6b7280", borderColor: "#e5e7eb", background: "#f9fafb", opacity: 0.75 }
+                    : { color: "#b45309", borderColor: "#fde68a", background: "#fffbeb" }),
+            }}
+            disabled={isBusyThis || mktBusyKey !== null || isChecking}
             onClick={(e) => {
               e.stopPropagation();
-              handleMarketingQueue(record);
+              if (isError) {
+                mktRetryTokenCheck(record);
+              } else if (canMarket) {
+                handleMarketingQueue(record);
+              } else if (!isChecking) {
+                mktOpenPageIdModal(record);
+              }
             }}
             title={
-              record?.pageId
-                ? `Thêm Page "${text}" (ID: ${record.pageId}) vào hàng đợi tiếp thị`
-                : `Thêm Page "${text}" vào hàng đợi tiếp thị`
+              isChecking
+                ? `Đang đối chiếu Page Token của "${text}" trong kho dùng chung...`
+                : isError
+                  ? `Không kiểm tra được Page Token của "${text}". Bấm để thử kiểm tra lại.`
+                  : canMarket
+                    ? `Thêm Page "${text}"${knownPageId ? ` (ID: ${knownPageId})` : ""} vào hàng đợi tiếp thị`
+                    : `Page "${text}" chưa có Page Token trong kho dùng chung và chưa có Page ID. Bấm để nhập Page ID.`
             }
           >
-            <RocketOutlined style={{ fontSize: 14 }} />
-            {mktBusyKey === record?.key ? "Đang gửi..." : "Tiếp thị lại"}
+            {canMarket && <RocketOutlined style={{ fontSize: 14 }} />}
+            {isBusyThis
+              ? "Đang gửi..."
+              : isChecking
+                ? "Đang kiểm tra token…"
+                : isError
+                  ? "Lỗi kiểm tra ↻"
+                  : canMarket
+                    ? "Tiếp thị lại"
+                    : "Cần nhập ID"}
           </button>
           <button className="pages-copy-btn" style={{ flexShrink: 0 }} onClick={() => handleCopy(text)}>
             <CopyOutlined style={{ fontSize: 14 }} />
             Copy
           </button>
         </div>
-      ),
+        );
+      },
     },
     ...(currentUser.position !== "salenhapdon" &&
     currentUser.position !== "salefull"
@@ -2506,13 +2647,16 @@ const EmployeePageTable = () => {
       <div className="pages-table-container">
         <Table
           columns={columns}
-          dataSource={filteredData.sort(
-            (a, b) => a.employee?.localeCompare(b.employee) || 0,
-          )}
+          dataSource={mktSortedData}
           pagination={{
-            pageSize: 10,
+            current: mktSafePage,
+            pageSize: mktTableView.pageSize,
             showSizeChanger: true,
             pageSizeOptions: ["10", "20", "50"],
+            onChange: (page, pageSize) =>
+              setMktTableView({ current: page, pageSize }),
+            onShowSizeChange: (current, size) =>
+              setMktTableView({ current: 1, pageSize: size }),
             showTotal: (total, range) => (
               <span style={{ color: "var(--sub)", fontWeight: 600 }}>
                 {range[0]}-{range[1]} / {total} page
