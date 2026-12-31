@@ -25,6 +25,8 @@ import {
   MinusCircleOutlined,
   HistoryOutlined,
   RocketOutlined,
+  PictureOutlined,
+  GlobalOutlined,
 } from "@ant-design/icons";
 import {
   Table,
@@ -151,6 +153,18 @@ const EmployeePageTable = () => {
   const [mktPendingRecord, setMktPendingRecord] = useState(null);
   const [mktPageIdInput, setMktPageIdInput] = useState("");
   const [mktPageIdSaving, setMktPageIdSaving] = useState(false);
+  // 🗂️ Kho câu tiếp thị riêng của nick đang đăng nhập (người bấm "Tiếp thị lại")
+  const [mktTemplatePanelOpen, setMktTemplatePanelOpen] = useState(false);
+  const [mktTemplateText, setMktTemplateText] = useState("");
+  const [mktTemplateImages, setMktTemplateImages] = useState([]); // URL hoặc data:image base64 (tối đa 5)
+  const [mktTemplateImageUrl, setMktTemplateImageUrl] = useState("");
+  const [mktTemplateUsePersonal, setMktTemplateUsePersonal] = useState(true);
+  const [mktTemplateSourceLang, setMktTemplateSourceLang] = useState("vi");
+  const [mktTemplateSaving, setMktTemplateSaving] = useState(false);
+  const [mktTemplateLoading, setMktTemplateLoading] = useState(false);
+  const [mktTemplateStatus, setMktTemplateStatus] = useState(""); // ready | partial | pending_translate | ""
+  const [mktTemplateUpdatedAt, setMktTemplateUpdatedAt] = useState(null);
+  const mktTemplateFileRef = useRef(null);
   // 🔑 Trạng thái Page Token của từng dòng đang hiển thị (đối chiếu kho dùng chung khi vào trang):
   // { [record.key]: { status: "checking"|"ready"|"error", hasToken, hasTokenAny, tokenExpired, pageId, expiresAt } }
   const [mktTokenStatusByKey, setMktTokenStatusByKey] = useState({});
@@ -1186,15 +1200,122 @@ const EmployeePageTable = () => {
     messageApi.success(`  Đã copy: ${text}`);
   };
 
+  // 🗂️ Kho câu riêng: tải câu hiện tại của nick đang đăng nhập để soạn/sửa.
+  const mktLoadTemplate = async () => {
+    if (!currentUser?.name) return;
+    setMktTemplateLoading(true);
+    try {
+      const res = await axios.post("/api/mktqueue", {
+        mode: "template-get",
+        employeeName: currentUser.name,
+      });
+      const t = res.data?.template;
+      if (t) {
+        setMktTemplateText(String(t.sourceText || ""));
+        setMktTemplateImages(Array.isArray(t.images) ? t.images : []);
+        setMktTemplateUsePersonal(t.usePersonal !== false);
+        setMktTemplateSourceLang(t.sourceLang || "vi");
+        setMktTemplateStatus(t.status || "");
+        setMktTemplateUpdatedAt(t.updatedAt || null);
+      }
+    } catch (e) {
+      console.error("mktLoadTemplate:", e?.response?.data || e?.message);
+    } finally {
+      setMktTemplateLoading(false);
+    }
+  };
+
+  const mktToggleTemplatePanel = () => {
+    setMktTemplatePanelOpen((open) => {
+      if (!open) mktLoadTemplate();
+      return !open;
+    });
+  };
+
+  // Tải ảnh từ máy lên -> data:image base64 (tối đa 1.8MB/ảnh để bản base64 không vượt giới hạn lưu trên server, 5 ảnh/câu).
+  const mktHandleTemplateFiles = (files) => {
+    const list = Array.from(files || []).slice(0, 5);
+    list.forEach((file) => {
+      if (!String(file.type || "").startsWith("image/")) {
+        messageApi.error(`File "${file.name}" không phải ảnh.`);
+        return;
+      }
+      if (file.size > 1.8 * 1024 * 1024) {
+        messageApi.error(`Ảnh "${file.name}" quá lớn (tối đa 1.8MB/ảnh).`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        setMktTemplateImages((prev) => (prev.length >= 5 ? prev : [...prev, String(reader.result || "")]));
+      };
+      reader.onerror = () => messageApi.error(`Không đọc được ảnh "${file.name}".`);
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const mktAddTemplateImageUrl = () => {
+    const url = String(mktTemplateImageUrl || "").trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) {
+      messageApi.warning("Vui lòng dán link ảnh hợp lệ (http:// hoặc https://).");
+      return;
+    }
+    setMktTemplateImages((prev) => (prev.length >= 5 ? prev : [...prev, url]));
+    setMktTemplateImageUrl("");
+  };
+
+  // Lưu câu mới = ghi đè kho cũ của nick này; máy vận hành sẽ tự dịch sang các ngôn ngữ còn lại.
+  // Không tích "dùng câu này" thì job dùng kho câu chung set sẵn trên máy vận hành.
+  const mktSaveTemplate = async () => {
+    if (!currentUser?.name) {
+      messageApi.error("Chưa xác định được nick đang đăng nhập.");
+      return;
+    }
+    if (mktTemplateUsePersonal && !String(mktTemplateText || "").trim() && mktTemplateImages.length === 0) {
+      messageApi.warning("Chưa nhập câu tiếp thị và chưa có ảnh nào. Hoặc bỏ tích “dùng câu này” để dùng câu chung máy vận hành.");
+      return;
+    }
+    setMktTemplateSaving(true);
+    try {
+      const res = await axios.post("/api/mktqueue", {
+        mode: "template-save",
+        employeeName: currentUser.name,
+        sourceLang: mktTemplateSourceLang || "vi",
+        sourceText: mktTemplateText || "",
+        images: mktTemplateImages,
+        usePersonal: mktTemplateUsePersonal,
+      });
+      const t = res.data?.template;
+      if (t) {
+        setMktTemplateStatus(t.status || "");
+        setMktTemplateUpdatedAt(t.updatedAt || null);
+      }
+      messageApi.success(
+        mktTemplateUsePersonal
+          ? "✅ Đã gửi câu sang máy vận hành. Máy vận hành sẽ tự dịch sang các ngôn ngữ còn lại và lưu vào kho riêng của bạn (câu cũ đã được thay bằng câu mới)."
+          : "✅ Đã tắt dùng câu riêng. Các lượt “Tiếp thị lại” của bạn sẽ dùng kho câu chung trên máy vận hành."
+      );
+    } catch (e) {
+      const d = e?.response?.data || {};
+      messageApi.error(d.error || e?.message || "Không gửi được câu tiếp thị sang máy vận hành");
+      console.error("mktSaveTemplate:", d || e?.message);
+    } finally {
+      setMktTemplateSaving(false);
+    }
+  };
+
   // 📣 Gửi Page vào Hàng đợi tiếp thị dùng chung (web_app qua proxy /api/mktqueue).
   // Server LMC check kho Page Token dùng chung + luật chờ 4h/chặn trùng phía web_app.
-  const mktEnqueue = async (record, pageIdOverride) => {
+  // usePersonal: true = dùng kho câu riêng của nick bấm; false = dùng câu chung máy vận hành.
+  const mktEnqueue = async (record, pageIdOverride, usePersonalOverride) => {
     const res = await axios.post("/api/mktqueue", {
       mode: "enqueue",
       recordKey: record?.key,
       pageName: record?.pageName,
       employeeName: currentUser?.name || "",
       pageId: pageIdOverride || record?.pageId || "",
+      // Không gửi usePersonal mặc định: server tự đọc lựa chọn đã Lưu trong kho của nick bấm
+      // (tránh reload trang là state mặc định true ghi đè lựa chọn "dùng câu chung" đã lưu).
+      ...(usePersonalOverride !== undefined ? { usePersonal: !!usePersonalOverride } : {}),
     });
     return res.data;
   };
@@ -1946,6 +2067,25 @@ const EmployeePageTable = () => {
           <SearchOutlined />
           Check Page Trùng
         </button>
+        <button
+          type="button"
+          className={`pages-check-btn-header ${mktTemplatePanelOpen ? "is-active" : ""}`}
+          onClick={() => {
+            if (mktTemplatePanelOpen) {
+              setMktTemplatePanelOpen(false);
+            } else {
+              setAddFormOpen(false);
+              setShowCheckForm(false);
+              mktToggleTemplatePanel();
+            }
+          }}
+          title="Soạn câu tiếp thị + ảnh riêng của bạn, gửi sang máy vận hành để tự dịch đa ngôn ngữ"
+          aria-expanded={mktTemplatePanelOpen}
+          style={mktTemplatePanelOpen ? { background: "#7c3aed", borderColor: "#7c3aed" } : undefined}
+        >
+          <GlobalOutlined />
+          Câu tiếp thị của tôi
+        </button>
         <div style={{ display: "flex", gap: 12 }}>
           <div className="pages-stat-card" style={{ minWidth: 140 }}>
             <div className="pages-stat-icon gold">
@@ -1971,6 +2111,112 @@ const EmployeePageTable = () => {
           </div>
         </div>
       </div>
+
+      {/* 🗂️ Bảng soạn câu tiếp thị riêng — kho của nick đang đăng nhập */}
+      {mktTemplatePanelOpen && (
+        <div className="pages-add-form" style={{ borderColor: "#ddd6fe" }}>
+          <div className="pages-add-header">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <GlobalOutlined style={{ color: "#7c3aed", fontSize: 16 }} />
+              <span style={{ fontWeight: 700, fontSize: 15 }}>
+                Câu tiếp thị của tôi — {currentUser?.name || "?"}
+              </span>
+              {mktTemplateStatus ? (
+                <span style={{ fontSize: 11, color: mktTemplateStatus === "ready" ? "#15803d" : "#b45309", background: mktTemplateStatus === "ready" ? "#dcfce7" : "#fef3c7", padding: "2px 8px", borderRadius: 999 }}>
+                  {mktTemplateStatus === "ready" ? "✅ Đã dịch đủ ngôn ngữ" : mktTemplateStatus === "partial" ? "⚠️ Dịch thiếu, sẽ dùng câu chung cho ngôn ngữ thiếu" : "⏳ Chờ máy vận hành dịch"}
+                </span>
+              ) : null}
+            </div>
+            <button type="button" className="pages-add-btn-close" onClick={() => setMktTemplatePanelOpen(false)} title="Đóng" aria-label="Đóng form">
+              <CloseOutlined />
+            </button>
+          </div>
+          <div className="pages-add-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ fontSize: 12, color: "#6d28d9", lineHeight: 1.5 }}>
+              Soạn 1 câu + ảnh của riêng bạn rồi bấm <b>Lưu &amp; gửi sang máy vận hành</b>. Máy vận hành sẽ tự dịch sang các ngôn ngữ còn lại và lưu vào kho của bạn; gửi câu mới sẽ thay thế câu cũ. Nếu không tích “Dùng câu này”, nút <b>Tiếp thị lại</b> sẽ dùng kho câu chung do máy vận hành soạn sẵn.
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <label style={{ fontSize: 12, fontWeight: 600 }}>Ngôn ngữ gốc của câu:</label>
+              <Select
+                size="small"
+                value={mktTemplateSourceLang}
+                onChange={setMktTemplateSourceLang}
+                style={{ width: 180 }}
+                options={[
+                  { value: "vi", label: "🇻🇳 Tiếng Việt" },
+                  { value: "en", label: "🇬🇧 English" },
+                  { value: "fil", label: "🇵🇭 Filipino (Tagalog)" },
+                  { value: "ms", label: "🇲🇾 Malay" },
+                  { value: "id", label: "🇮🇩 Indonesian" },
+                  { value: "th", label: "🇹🇭 ไทย (Thai)" },
+                  { value: "ja", label: "🇯🇵 日本語 (Japanese)" },
+                  { value: "ko", label: "🇰🇷 한국어 (Korean)" },
+                  { value: "mn", label: "🇲🇳 Mongolian" },
+                  { value: "ru", label: "🇷🇺 Русский (Russian)" },
+                  { value: "km", label: "🇰🇭 ខ្មែរ (Khmer)" },
+                ]}
+              />
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, color: "#7c3aed", cursor: "pointer" }}>
+                <input type="checkbox" checked={mktTemplateUsePersonal} onChange={(e) => setMktTemplateUsePersonal(e.target.checked)} />
+                Dùng câu này khi bấm “Tiếp thị lại”
+              </label>
+              {mktTemplateUpdatedAt ? <span style={{ fontSize: 11, color: "#94a3b8" }}>Cập nhật: {new Date(mktTemplateUpdatedAt).toLocaleString("vi-VN")}</span> : null}
+            </div>
+            <Input.TextArea
+              rows={4}
+              value={mktTemplateText}
+              onChange={(e) => setMktTemplateText(e.target.value)}
+              placeholder="Nhập câu tiếp thị của riêng bạn (có thể để trống nếu chỉ gửi ảnh)…"
+              disabled={mktTemplateLoading}
+            />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                ref={mktTemplateFileRef}
+                type="file"
+                accept="image/*"
+                multiple
+                style={{ display: "none" }}
+                onChange={(e) => { mktHandleTemplateFiles(e.target.files); e.target.value = ""; }}
+              />
+              <Button icon={<PictureOutlined />} onClick={() => mktTemplateFileRef.current?.click()}>
+                Tải ảnh từ máy (tối đa 5 ảnh, ≤1.8MB/ảnh)
+              </Button>
+              <Input
+                style={{ flex: 1, minWidth: 260 }}
+                value={mktTemplateImageUrl}
+                onChange={(e) => setMktTemplateImageUrl(e.target.value)}
+                onPressEnter={mktAddTemplateImageUrl}
+                placeholder="Hoặc dán link ảnh https://… rồi Enter"
+              />
+              <Button onClick={mktAddTemplateImageUrl}>+ Thêm link ảnh</Button>
+            </div>
+            {mktTemplateImages.length > 0 && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {mktTemplateImages.map((src, idx) => (
+                  <div key={idx} style={{ position: "relative", width: 96, height: 96, border: "1px solid #e2e8f0", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    <button
+                      type="button"
+                      onClick={() => setMktTemplateImages((prev) => prev.filter((_, i) => i !== idx))}
+                      style={{ position: "absolute", top: 2, right: 2, width: 22, height: 22, borderRadius: "50%", border: "none", background: "rgba(0,0,0,.65)", color: "#fff", cursor: "pointer", lineHeight: 1 }}
+                      title="Xoá ảnh này"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <Button onClick={() => setMktTemplatePanelOpen(false)}>Đóng</Button>
+              <Button type="primary" icon={<SaveOutlined />} style={{ background: "#7c3aed", borderColor: "#7c3aed" }} loading={mktTemplateSaving} onClick={mktSaveTemplate}>
+                Lưu &amp; gửi sang máy vận hành
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Page Form — accordion, ẩn khi đóng (đã có nút trên header) */}
       {addFormOpen && (

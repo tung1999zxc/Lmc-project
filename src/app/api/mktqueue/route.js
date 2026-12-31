@@ -89,6 +89,32 @@ export async function POST(req) {
       return Response.json({ ok: true, results, count: results.length });
     }
 
+    // Kho câu tiếp thị riêng của từng nick MKT (người đang đăng nhập = người gửi).
+    // LMC chỉ chuyển câu gốc + ảnh sang web_app; máy vận hành tự dịch sang các ngôn ngữ còn lại.
+    if (mode === "template-get" || mode === "template-save" || mode === "template-set-use") {
+      if (!employeeName) return Response.json({ error: "Thiếu tên nhân viên MKT." }, { status: 400 });
+      const actionMap = {
+        "template-get": "template-get",
+        "template-save": "template-upsert",
+        "template-set-use": "template-set-use-personal",
+      };
+      const payload = { employeeName };
+      if (mode === "template-save") {
+        payload.sourceLang = String(body.sourceLang || "vi").slice(0, 8);
+        payload.sourceText = String(body.sourceText ?? body.text ?? "").slice(0, 4000);
+        payload.images = Array.isArray(body.images) ? body.images.slice(0, 5) : [];
+        if (body.image) payload.image = String(body.image).slice(0, 2600000);
+        payload.usePersonal = body.usePersonal !== undefined ? !!body.usePersonal : true;
+      }
+      if (mode === "template-set-use") payload.usePersonal = !!body.usePersonal;
+      const r = await queueApi(actionMap[mode], payload);
+      if (r.status >= 400) {
+        const e = queueErr(r.status, r.data, "Không kết nối được kho câu tiếp thị.");
+        return Response.json(e.body, { status: e.http });
+      }
+      return Response.json({ ok: true, template: r.data?.template || null });
+    }
+
     if (!pageName) return Response.json({ error: "Thiếu tên Page." }, { status: 400 });
 
     // Page ID đã lưu ở bản ghi LMC (nếu có) được ưu tiên khi client không gửi kèm.
@@ -152,7 +178,9 @@ export async function POST(req) {
 
     // 3) Gửi vào hàng đợi tiếp thị (web_app tự chặn trùng + luật chờ 4 tiếng).
     if (!employeeName) return Response.json({ error: "Thiếu tên nhân viên gửi." }, { status: 400 });
-    const sub = await queueApi("submit", { pageName, employeeName, pageId: knownPageId || undefined });
+    const subPayload = { pageName, employeeName, pageId: knownPageId || undefined };
+    if (body.usePersonal !== undefined) subPayload.usePersonal = !!body.usePersonal;
+    const sub = await queueApi("submit", subPayload);
     if (sub.status >= 400) {
       return Response.json(
         { error: sub.data?.error || "Không gửi được vào hàng đợi.", code: sub.data?.code || "", position: sub.data?.position ?? null, readyAt: sub.data?.readyAt || null },
