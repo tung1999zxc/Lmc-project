@@ -58,27 +58,35 @@ export async function POST(req) {
       }
     }
 
-    // 1) Check kho Page Token dùng chung bằng Page ID (nếu có), fallback theo tên Page.
-    let ts = { status: 200, data: {} };
-    if (savedPageId) ts = await queueApi("token-status", { pageId: savedPageId, pageName });
-    if (!ts.data?.hasToken) {
-      const byName = await queueApi("token-status", { pageName });
-      if (byName.data?.hasToken || byName.data?.pageId) ts = byName;
-    }
+    // 1) Check kho Page Token dùng chung — ƯU TIÊN THEO TÊN PAGE trước:
+    // server web_app tra token theo pageNorm trước, Page ID đã lưu chỉ là fallback.
+    // Nhờ vậy sau khi máy vận hành bấm "Đổi hết token Page" và đồng bộ token lên
+    // kho dùng chung, LMC thấy token ngay cả khi bản ghi LMC chưa có Page ID.
+    const ts = await queueApi("token-status", { pageName, pageId: savedPageId });
     if (ts.status >= 400) {
       const e = queueErr(ts.status, ts.data, "Không kết nối được hàng đợi tiếp thị.");
       return Response.json(e.body, { status: e.http });
     }
-    const hasToken = !!ts.data?.hasToken;
-    const knownPageId = savedPageId || String(ts.data?.pageId || "").replace(/\D/g, "");
+    const hasToken = !!ts.data?.hasToken; // token còn hạn
+    const hasTokenAny = !!ts.data?.hasTokenAny || !!ts.data?.tokenExists; // có token kể cả hết hạn
+    // Page ID suy từ token theo tên thắng Page ID đã lưu trong LMC nếu lệch nhau.
+    const knownPageId = String(ts.data?.pageId || "").replace(/\D/g, "") || savedPageId;
 
     if (mode === "check") {
-      return Response.json({ hasToken, pageId: knownPageId, expiresAt: ts.data?.expiresAt || null });
+      return Response.json({
+        hasToken,
+        hasTokenAny,
+        tokenExpired: !!ts.data?.tokenExpired,
+        pageId: knownPageId,
+        expiresAt: ts.data?.expiresAt || null,
+      });
     }
 
-    // 2) mode=enqueue: chưa có token & chưa có Page ID -> client cần nhập Page ID trước.
-    if (!hasToken && !knownPageId) {
-      return Response.json({ needPageId: true, hasToken: false, pageId: "" });
+    // 2) mode=enqueue: chỉ hiện modal nhập Page ID khi THIẾU CẢ Page ID lẫn token.
+    // Đã có Page ID (hoặc đã có token theo tên, kể cả token hết hạn) -> vào hàng luôn;
+    // máy vận hành tự lấy/đổi lại Page Token khi tới lượt chạy.
+    if (!knownPageId && !hasTokenAny) {
+      return Response.json({ needPageId: true, hasToken: false, hasTokenAny: false, pageId: "" });
     }
 
     // Lưu Page ID vào bản ghi LMC khi vừa nhập / tra được từ kho token.
@@ -107,8 +115,10 @@ export async function POST(req) {
       ok: true,
       position: sub.data?.position ?? null,
       hasToken,
+      hasTokenAny,
+      tokenExpired: !!ts.data?.tokenExpired,
       pageId: knownPageId,
-      needTokenFetch: !hasToken, // máy vận hành sẽ tự lấy Page Token khi tới lượt
+      needTokenFetch: !hasToken, // chưa có token còn hạn -> máy vận hành tự lấy/đổi khi tới lượt
     });
   } catch (error) {
     console.error("Lỗi POST /api/mktqueue (LMC proxy):", error);
