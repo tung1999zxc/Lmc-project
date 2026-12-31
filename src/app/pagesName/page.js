@@ -24,6 +24,7 @@ import {
   PlusCircleOutlined,
   MinusCircleOutlined,
   HistoryOutlined,
+  RocketOutlined,
 } from "@ant-design/icons";
 import {
   Table,
@@ -144,6 +145,12 @@ const EmployeePageTable = () => {
   const [tempNoteMKT, setTempNoteMKT] = useState({});
   const [savingNoteKey, setSavingNoteKey] = useState(null);
   const [tempSaleMessages, setTempSaleMessages] = useState({});
+  // 📣 Hàng đợi tiếp thị dùng chung (web_app): nút Tiếp thị lại ở cột Tên Page
+  const [mktBusyKey, setMktBusyKey] = useState(null); // record.key đang xử lý
+  const [mktPageIdModalOpen, setMktPageIdModalOpen] = useState(false);
+  const [mktPendingRecord, setMktPendingRecord] = useState(null);
+  const [mktPageIdInput, setMktPageIdInput] = useState("");
+  const [mktPageIdSaving, setMktPageIdSaving] = useState(false);
 
   const applyDatePreset = (preset) => {
     // Toggle off nếu click lại đúng preset đang chọn
@@ -1086,6 +1093,88 @@ const EmployeePageTable = () => {
     navigator.clipboard.writeText(text);
     messageApi.success(`  Đã copy: ${text}`);
   };
+
+  // 📣 Gửi Page vào Hàng đợi tiếp thị dùng chung (web_app qua proxy /api/mktqueue).
+  // Server LMC check kho Page Token dùng chung + luật chờ 4h/chặn trùng phía web_app.
+  const mktEnqueue = async (record, pageIdOverride) => {
+    const res = await axios.post("/api/mktqueue", {
+      mode: "enqueue",
+      recordKey: record?.key,
+      pageName: record?.pageName,
+      employeeName: currentUser?.name || "",
+      pageId: pageIdOverride || record?.pageId || "",
+    });
+    return res.data;
+  };
+
+  const handleMarketingQueue = async (record) => {
+    if (!record?.pageName || mktBusyKey !== null) return;
+    setMktBusyKey(record.key);
+    try {
+      // Server tự check: đã có Page Token trong kho dùng chung chưa, đã có Page ID chưa.
+      const data = await mktEnqueue(record);
+      if (data?.needPageId) {
+        setMktPendingRecord(record);
+        setMktPageIdInput(String(record.pageId || ""));
+        setMktPageIdModalOpen(true);
+        return;
+      }
+      if (data?.ok) {
+        messageApi.success(
+          `📣 Đã đưa Page "${record.pageName}" vào hàng đợi tiếp thị (vị trí #${data.position ?? "?"}).` +
+            (data.needTokenFetch
+              ? " Page chưa có Page Token — máy vận hành sẽ tự lấy token khi tới lượt."
+              : ""),
+        );
+        fetchNamePage();
+      }
+    } catch (err) {
+      const d = err?.response?.data || {};
+      if (d.needPageId) {
+        setMktPendingRecord(record);
+        setMktPageIdInput(String(record.pageId || ""));
+        setMktPageIdModalOpen(true);
+      } else {
+        messageApi.error(d.error || err?.message || "Không gửi được vào hàng đợi tiếp thị");
+      }
+      console.error("handleMarketingQueue:", err?.response?.data || err?.message);
+    } finally {
+      setMktBusyKey(null);
+    }
+  };
+
+  const handleMarketingPageIdSave = async () => {
+    const record = mktPendingRecord;
+    if (!record) return;
+    const pageId = String(mktPageIdInput || "").replace(/\D/g, "");
+    if (!pageId) {
+      messageApi.warning("Vui lòng nhập Page ID (chỉ gồm chữ số).");
+      return;
+    }
+    setMktPageIdSaving(true);
+    try {
+      // Lưu Page ID vào bản ghi LMC + đưa Page vào hàng đợi luôn (server làm cả hai).
+      const data = await mktEnqueue(record, pageId);
+      if (data?.ok) {
+        messageApi.success(
+          `✅ Đã lưu Page ID ${pageId} và đưa Page "${record.pageName}" vào hàng đợi tiếp thị (vị trí #${data.position ?? "?"}).` +
+            (data.needTokenFetch
+              ? " Máy vận hành sẽ lấy Page Token cho Page này khi tới lượt."
+              : ""),
+        );
+        setMktPageIdModalOpen(false);
+        setMktPendingRecord(null);
+        setMktPageIdInput("");
+        fetchNamePage();
+      }
+    } catch (err) {
+      const d = err?.response?.data || {};
+      messageApi.error(d.error || err?.message || "Không lưu được Page ID / không gửi được vào hàng đợi");
+      console.error("handleMarketingPageIdSave:", err?.response?.data || err?.message);
+    } finally {
+      setMktPageIdSaving(false);
+    }
+  };
   const viaColumns = [
     {
       title: "STT",
@@ -1185,12 +1274,29 @@ const EmployeePageTable = () => {
       dataIndex: "pageName",
       key: "pageName",
       width: 450,
-      render: (text) => (
+      render: (text, record) => (
         <div className="pages-name-cell">
           <span className="pages-name-text" style={{ flex: 1 }}>
             {text}
           </span>
-          <button className="pages-copy-btn" onClick={() => handleCopy(text)}>
+          <button
+            className="pages-copy-btn"
+            style={{ flexShrink: 0, color: "#7c3aed", borderColor: "#ddd6fe", background: "#f5f3ff" }}
+            disabled={mktBusyKey !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleMarketingQueue(record);
+            }}
+            title={
+              record?.pageId
+                ? `Thêm Page "${text}" (ID: ${record.pageId}) vào hàng đợi tiếp thị`
+                : `Thêm Page "${text}" vào hàng đợi tiếp thị`
+            }
+          >
+            <RocketOutlined style={{ fontSize: 14 }} />
+            {mktBusyKey === record?.key ? "Đang gửi..." : "Tiếp thị lại"}
+          </button>
+          <button className="pages-copy-btn" style={{ flexShrink: 0 }} onClick={() => handleCopy(text)}>
             <CopyOutlined style={{ fontSize: 14 }} />
             Copy
           </button>
@@ -2512,6 +2618,71 @@ const EmployeePageTable = () => {
             <CheckCircleOutlined />
             Lưu thay đổi
           </button>
+        </div>
+      </Modal>
+
+      {/* 📣 Modal nhập Page ID khi Page chưa có Page ID + chưa có Page Token trong kho dùng chung */}
+      <Modal
+        open={mktPageIdModalOpen}
+        onCancel={() => {
+          if (mktPageIdSaving) return;
+          setMktPageIdModalOpen(false);
+          setMktPendingRecord(null);
+          setMktPageIdInput("");
+        }}
+        title={
+          <span>
+            <RocketOutlined style={{ marginRight: 8, color: "#7c3aed" }} />
+            🔑 Page này chưa có Page ID / Page Token
+          </span>
+        }
+        footer={null}
+        width={560}
+        centered
+        maskClosable={!mktPageIdSaving}
+        closable={!mktPageIdSaving}
+      >
+        <div style={{ fontSize: 13, lineHeight: 1.6, color: "#334155" }}>
+          <p style={{ marginTop: 0 }}>
+            Page <b>{mktPendingRecord?.pageName}</b> chưa có Page ID trong hệ thống và kho
+            Page Token dùng chung cũng <b>chưa có Page Token</b> cho Page này.
+          </p>
+          <p>
+            Vui lòng cung cấp <b>Page ID</b> (dãy số của Page trên Facebook). Hệ thống sẽ lưu Page ID
+            vào bản ghi này để dùng lâu dài, đồng thời đưa Page vào hàng đợi tiếp thị.
+            Page Token sẽ do <b>máy vận hành</b> tự lấy bằng User Token của tài khoản quản lý Page
+            khi tới lượt chạy (Page ID một mình chưa đổi được Page Token) rồi lưu vào kho dùng chung.
+          </p>
+          <label style={{ display: "block", fontWeight: 600, marginBottom: 6 }}>Page ID</label>
+          <Input
+            value={mktPageIdInput}
+            onChange={(e) => setMktPageIdInput(e.target.value.replace(/[^\d]/g, ""))}
+            onPressEnter={handleMarketingPageIdSave}
+            placeholder="Ví dụ: 123456789012345"
+            inputMode="numeric"
+            autoFocus
+            disabled={mktPageIdSaving}
+          />
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+            <Button
+              onClick={() => {
+                setMktPageIdModalOpen(false);
+                setMktPendingRecord(null);
+                setMktPageIdInput("");
+              }}
+              disabled={mktPageIdSaving}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="primary"
+              style={{ background: "#7c3aed", borderColor: "#7c3aed" }}
+              onClick={handleMarketingPageIdSave}
+              loading={mktPageIdSaving}
+            >
+              Lưu Page ID + vào hàng đợi
+            </Button>
+          </div>
         </div>
       </Modal>
 
